@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IE Chair 工作站 Cycle Time 計算器</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1f2933; --muted:#6b7280; --line:#e5e7eb;
+          --accent:#2563eb; --red:#dc2626; --green:#16a34a; --amber:#d97706; }
+  :root { color-scheme:light; }
+  * { box-sizing:border-box; min-width:0; }
+  .scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  .scroll table th, .scroll table td { white-space:nowrap; }
+  select, input[type=datetime-local] { font-size:16px; min-height:44px; max-width:100%; }
+  @media (max-width:600px) {
+    main { padding:12px; } .card { padding:14px; } header h1 { font-size:19px; }
+    .row > div { width:100%; } select, input[type=datetime-local] { width:100%; }
+    .kpi .v { font-size:22px; } .formula { font-size:13px; }
+    #gantt svg { min-width:640px; }
+  }
+  body { margin:0; overflow-x:clip; font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;
+         background:var(--bg); color:var(--ink); line-height:1.6; }
+  header { background:#1e3a8a; color:#fff; padding:18px 24px; }
+  header h1 { margin:0; font-size:22px; }
+  header p { margin:4px 0 0; opacity:.85; font-size:14px; }
+  main { max-width:1100px; margin:0 auto; padding:20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px;
+          padding:18px 20px; margin-bottom:18px; }
+  .card h2 { margin:0 0 12px; font-size:18px; }
+  .step { display:inline-block; background:var(--accent); color:#fff; border-radius:999px;
+          width:26px; height:26px; text-align:center; line-height:26px; font-size:14px; margin-right:6px; }
+  .row { display:flex; flex-wrap:wrap; gap:14px; align-items:end; }
+  label { font-size:14px; color:var(--muted); display:block; margin-bottom:4px; }
+  select, input[type=datetime-local] { padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:15px; }
+  .drop { border:2px dashed #94a3b8; border-radius:10px; padding:26px; text-align:center;
+          color:var(--muted); cursor:pointer; background:#f8fafc; }
+  .drop.over { border-color:var(--accent); background:#eff6ff; }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  th, td { border:1px solid var(--line); padding:6px 9px; text-align:center; }
+  th { background:#f1f5f9; }
+  tr.bottleneck td { background:#fef2f2; }
+  .big { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; }
+  .kpi { border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .kpi .v { font-size:26px; font-weight:700; }
+  .kpi .t { font-size:13px; color:var(--muted); }
+  .formula { background:#f8fafc; border-left:4px solid var(--accent); padding:8px 12px;
+             margin:8px 0; font-family:Consolas,"Courier New",monospace; font-size:14px; white-space:pre-wrap; }
+  .note { font-size:13px; color:var(--muted); }
+  .warn { color:var(--amber); font-weight:600; }
+  .hidden { display:none; }
+  .tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
+  .tab { border:1px solid #cbd5e1; background:#fff; padding:8px 14px; border-radius:6px; font-size:15px; cursor:pointer; }
+  .tab.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .btn { background:var(--accent); color:#fff; border:0; padding:9px 16px; border-radius:6px; font-size:15px; cursor:pointer; min-height:40px; }
+  .btn.ghost { background:#fff; color:var(--accent); border:1px solid var(--accent); }
+  input[type=url], input[type=password], textarea { padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:15px; font-family:Consolas,monospace; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; background:#fee2e2; color:var(--red); }
+  details summary { cursor:pointer; color:var(--accent); }
+  svg text { font-family:inherit; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🪑 IE Chair 工作站 Cycle Time 計算器</h1>
+  <p>從 API / JSON / CSV 讀取資料 → 自動算出每站 Cycle Time、產線 Cycle Time、閒置時間（所有計算都在你的電腦上進行）</p>
+</header>
+<main>
+
+<section class="card">
+  <h2><span class="step">1</span>讀取資料（三選一）</h2>
+  <div class="tabs">
+    <button class="tab on" data-t="api">🌐 API</button>
+    <button class="tab" data-t="json">{ } JSON</button>
+    <button class="tab" data-t="csv">📄 CSV</button>
+  </div>
+
+  <div id="pane-api" class="pane">
+    <label>API 網址（GET，回傳 relay_db JSON 或 JSON 陣列）</label>
+    <input id="apiUrl" type="url" placeholder="https://.../records?group_id=G21" style="width:100%">
+    <label style="margin-top:8px">API Key（選填，會放在 apikey 與 Authorization: Bearer 標頭）</label>
+    <input id="apiKey" type="password" placeholder="沒有就留空" style="width:100%">
+    <p><button id="apiBtn" class="btn">讀取 API</button></p>
+  </div>
+
+  <div id="pane-json" class="pane hidden">
+    <label>貼上 JSON（relay_db 格式、陣列，或 {"data":[...]} 都可以）</label>
+    <textarea id="jsonText" rows="6" style="width:100%" placeholder='[{"station_id":"ST01","round_flow_id":"G21-T3","start_time":"...","finish_time":"...","duration_sec":4.5}]'></textarea>
+    <p><button id="jsonBtn" class="btn">讀取 JSON</button>
+       <button id="jsonFileBtn" class="btn ghost">選擇 .json 檔</button>
+       <input id="jsonFile" type="file" class="hidden"></p>
+  </div>
+
+  <div id="pane-csv" class="pane hidden">
+    <div id="drop" class="drop"><b>📂 點這裡選擇 CSV 檔</b><br><span style="font-size:13px">（電腦也可以直接把檔案拖進來）</span>
+      <input id="file" type="file" class="hidden">
+    </div>
+  </div>
+  <p id="fileInfo" class="note"></p>
+  <p class="note">每筆資料需要欄位：round_flow_id、station_id、start_time、finish_time、duration_sec（station_flow、product_id 選填）。</p>
+</section>
+
+<section id="filters" class="card hidden">
+  <h2><span class="step">2</span>選擇要計算的資料</h2>
+  <div class="row">
+    <div><label>場次</label><select id="round"></select></div>
+    <div><label>只算這個時間「以後」開工的紀錄（空白 = 全部）</label>
+      <input id="since" type="datetime-local" step="1"></div>
+  </div>
+  <p class="note">例：只要 12:20 以後的資料，就設定成當天 12:20:00。時間以你電腦的時區顯示。</p>
+</section>
+
+<section id="result" class="hidden">
+  <div class="card">
+    <h2><span class="step">3</span>計算結果</h2>
+    <div class="big" id="kpis"></div>
+  </div>
+
+  <div class="card">
+    <h2>步驟 A：每個工作站的 Cycle Time</h2>
+    <div class="formula">工作站 CT = 該站總作業時間 ÷ 該站完成件數</div>
+    <div class="scroll"><table id="stationTable"></table></div>
+    <div id="stationSteps"></div>
+  </div>
+
+  <div class="card">
+    <h2>步驟 B：整條生產線的 Cycle Time</h2>
+    <div id="lineSteps"></div>
+  </div>
+
+  <div class="card">
+    <h2>步驟 C（進階）：每個工作站的閒置時間</h2>
+    <div class="formula">實際閒置時間 = 產線總生產時間 − 該站總作業時間
+         = 開工前等待 + 件與件之間的等待 + 收工後等待
+稼動率 = 該站總作業時間 ÷ 產線總生產時間
+理論閒置（每組）= 瓶頸站 CT − 該站 CT</div>
+    <div class="scroll"><table id="idleTable"></table></div>
+    <div id="idleSteps"></div>
+    <h3 style="font-size:16px;margin-top:18px">時間軸（色塊 = 作業中，空白 = 閒置）</h3>
+    <div id="gantt" class="scroll"></div>
+  </div>
+
+  <div class="card">
+    <h2>JSON 輸出（計算結果）</h2>
+    <p><button id="copyJson" class="btn">複製 JSON</button>
+       <button id="dlJson" class="btn ghost">下載 JSON</button>
+       <button id="dlRaw" class="btn ghost">下載原始紀錄 JSON</button> <span id="copyMsg" class="note"></span></p>
+    <textarea id="jsonOut" rows="10" style="width:100%" readonly></textarea>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>查看本次採用的原始紀錄（自己驗算用）</summary>
+      <div class="scroll"><table id="rawTable" style="margin-top:10px"></table></div>
+    </details>
+  </div>
+</section>
+
+</main>
+
+<script id="core">
+// ======== 核心計算（純函式，可獨立驗算） ========
+
+// 解析 CSV（支援雙引號欄位）；遇到空白行就停止（看板 CSV 底部有摘要區）
+function parseCSV(text) {
+  text = text.replace(/^﻿/, "");
+  const lines = text.split(/\r?\n/);
+  const rows = [];
+  for (const line of lines) {
+    if (line.trim() === "") { if (rows.length) break; else continue; }
+    const out = []; let cur = "", q = false;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (q) {
+        if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+        else if (c === '"') q = false;
+        else cur += c;
+      } else if (c === '"') q = true;
+      else if (c === ",") { out.push(cur); cur = ""; }
+      else cur += c;
+    }
+    out.push(cur);
+    rows.push(out);
+  }
+  const head = rows.shift().map(h => h.trim());
+  return rows.map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? "").trim()])));
+}
+
+// 外部資料當純文字：去掉 HTML 特殊字元
+const clean = v => String(v ?? "").replace(/[<>"'&]/g, "").trim();
+
+function toRecords(rows) {
+  return rows
+    .filter(r => r.station_id && r.start_time && r.finish_time)
+    .map(r => ({
+      round: clean(r.round_flow_id), product: clean(r.product_id), station: clean(r.station_id),
+      flow: clean(r.station_flow), status: clean(r.status), endStation: clean(r.end_station),
+      start: new Date(r.start_time), finish: new Date(r.finish_time),
+      dur: parseFloat(r.duration_sec)
+    }))
+    .filter(r => !isNaN(r.start) && !isNaN(r.finish) && !isNaN(r.dur));
+}
+
+// 解析 JSON：接受陣列、{data:[...]}，或 relay_db 格式 {groups:{G24:{ta1_events, ta4_production_run}}}
+function parseJSON(text) {
+  const j = typeof text === "string" ? JSON.parse(text.replace(/^\uFEFF/, "")) : text;
+  if (j && j.groups && typeof j.groups === "object") return flattenRelay(j);
+  const arr = Array.isArray(j) ? j : (j.data || j.records || j.rows || []);
+  if (!Array.isArray(arr)) throw new Error("JSON 不是陣列");
+  return arr;
+}
+
+// relay_db：用 run_id 對應 ta4_production_run 的 flow_key 當場次；
+// 終點站 = 流程圖中「不再往下送」的站（flow_snapshot / ta3_station_flow）
+function flattenRelay(j) {
+  const out = [];
+  for (const [gid, g] of Object.entries(j.groups)) {
+    const runs = {};
+    for (const r of g.ta4_production_run || []) runs[r.id] = r;
+    const endOf = flow => {
+      if (!flow || !flow.length) return "";
+      const all = new Set(), src = new Set();
+      for (const f of flow) {
+        all.add(f.station_id); if (f.next_station_id) { all.add(f.next_station_id); src.add(f.station_id); }
+      }
+      return [...all].filter(x => !src.has(x)).sort().pop() || "";
+    };
+    for (const e of g.ta1_events || []) {
+      const run = runs[e.run_id];
+      const t = (String(e.product_id || "").match(/TEST(\d+)/i) || [])[1];
+      const round = run ? run.flow_key : `${e.group_id || gid}-${t ? "T" + t : "正式"}`;
+      const end = endOf(run ? run.flow_snapshot : g.ta3_station_flow);
+      out.push({ ...e, group_id: e.group_id || gid, round_flow_id: round, end_station: end });
+    }
+  }
+  return out;
+}
+
+function resultJSON(A, filter) {
+  return {
+    filter,
+    line: { start: A.lineStart.toISOString(), end: A.lineEnd.toISOString(), end_station: A.endSt,
+            total_time_sec: r1(A.totalTime), units: A.units, line_cycle_time_sec: r1(A.lineCT),
+            bottleneck: A.bottleneck, theoretical_cycle_time_sec: r2(A.maxCT), balance_efficiency_pct: r1(A.balance * 100) },
+    stations: A.per.map(p => ({ station: p.station, count: p.count, durations_sec: p.durations,
+            work_time_sec: r1(p.work), cycle_time_sec: r2(p.ct), idle_time_sec: r1(p.idle),
+            idle_before_sec: r1(p.before), idle_between_sec: r1(p.gaps), idle_after_sec: r1(p.after),
+            utilization_pct: r1(p.util * 100), theoretical_idle_per_unit_sec: r2(p.theoIdle) }))
+  };
+}
+
+const r1 = x => Math.round(x * 10) / 10;
+const r2 = x => Math.round(x * 100) / 100;
+
+function analyse(records) {
+  if (!records.length) return null;
+  // 終點站：station_flow 含「終點」，否則取編號最大的站
+  const stations = [...new Set(records.map(r => r.station))].sort();
+  const endSt = (records.find(r => r.endStation) || {}).endStation
+             || (records.find(r => r.flow.includes("終點")) || {}).station
+             || stations[stations.length - 1];
+
+  const lineStart = new Date(Math.min(...records.map(r => r.start)));
+  const endRecs = records.filter(r => r.station === endSt);
+  const lineEnd = endRecs.length ? new Date(Math.max(...endRecs.map(r => r.finish)))
+                                 : new Date(Math.max(...records.map(r => r.finish)));
+  const totalTime = (lineEnd - lineStart) / 1000;
+  const units = endRecs.length;
+
+  const per = stations.map(st => {
+    const rs = records.filter(r => r.station === st).sort((a, b) => a.start - b.start);
+    const work = rs.reduce((s, r) => s + r.dur, 0);
+    const ct = work / rs.length;
+    const before = (rs[0].start - lineStart) / 1000;
+    let gaps = 0;
+    for (let i = 1; i < rs.length; i++) gaps += Math.max(0, (rs[i].start - rs[i - 1].finish) / 1000);
+    const after = Math.max(0, (lineEnd - rs[rs.length - 1].finish) / 1000);
+    return { station: st, recs: rs, count: rs.length, durations: rs.map(r => r.dur),
+             work, ct, before, gaps, after, idle: totalTime - work, util: work / totalTime };
+  });
+
+  const maxCT = Math.max(...per.map(p => p.ct));
+  const bottleneck = per.find(p => p.ct === maxCT).station;
+  per.forEach(p => p.theoIdle = maxCT - p.ct);
+  const balance = per.reduce((s, p) => s + p.ct, 0) / (per.length * maxCT);
+
+  return { stations, endSt, lineStart, lineEnd, totalTime, units,
+           lineCT: units ? totalTime / units : NaN, per, maxCT, bottleneck, balance };
+}
+</script>
+
+<script>
+// ======== 介面 ========
+let allRecords = [];
+const $ = id => document.getElementById(id);
+const fmtT = d => d.toLocaleTimeString("zh-TW", { hour12: false });
+const fmtDT = d => d.toLocaleString("zh-TW", { hour12: false });
+
+let rawRows = [];
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === t));
+  ["api", "json", "csv"].forEach(k => $("pane-" + k).classList.toggle("hidden", k !== t.dataset.t));
+});
+
+const drop = $("drop"), fileIn = $("file");
+drop.onclick = e => { if (e.target !== fileIn) fileIn.click(); };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0], "csv"); };
+fileIn.onchange = () => fileIn.files[0] && readFile(fileIn.files[0], "csv");
+$("jsonFileBtn").onclick = () => $("jsonFile").click();
+$("jsonFile").onchange = () => $("jsonFile").files[0] && readFile($("jsonFile").files[0], "json");
+$("jsonBtn").onclick = () => useRows(() => parseJSON($("jsonText").value), "貼上的 JSON");
+
+try { $("apiUrl").value = localStorage.getItem("ct_api_url") || ""; } catch (e) {}
+$("apiBtn").onclick = async () => {
+  const url = $("apiUrl").value.trim(), key = $("apiKey").value.trim();
+  if (!url) { info('<span class="warn">請先輸入 API 網址。</span>'); return; }
+  try { localStorage.setItem("ct_api_url", url); } catch (e) {}
+  info("⏳ 讀取中…");
+  try {
+    const headers = { Accept: "application/json" };
+    if (key) { headers.apikey = key; headers.Authorization = "Bearer " + key; }
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const j = await res.json();
+    useRows(() => parseJSON(j), "API");
+  } catch (e) {
+    info(`<span class="warn">API 讀取失敗：${esc(e.message)}。請確認網址、Key，以及該 API 是否允許跨網域（CORS）。</span>`);
+  }
+};
+
+function info(h) { $("fileInfo").innerHTML = h; }
+function esc(x) { return String(x).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function readFile(file, kind) {
+  const reader = new FileReader();
+  reader.onload = () => useRows(() => kind === "csv" ? parseCSV(reader.result) : parseJSON(reader.result), file.name);
+  reader.readAsText(file, "utf-8");
+}
+
+function useRows(getRows, source) {
+  try { rawRows = getRows(); allRecords = toRecords(rawRows); }
+  catch (e) { allRecords = []; info(`<span class="warn">讀取失敗：${esc(e.message)}</span>`); return; }
+  if (!allRecords.length) { info('<span class="warn">讀不到作業紀錄，請確認欄位名稱。</span>'); return; }
+  info(`✅ 已讀取「${esc(source)}」，共 ${allRecords.length} 筆作業紀錄。`);
+  const rounds = [...new Set(allRecords.map(r => r.round))].sort();
+  $("round").innerHTML = rounds.map(r => `<option>${esc(r)}</option>`).join("");
+  $("round").value = rounds[rounds.length - 1];
+  $("since").value = "";
+  $("filters").classList.remove("hidden");
+  render();
+}
+
+let lastJSON = "", lastRaw = "";
+$("copyJson").onclick = async () => {
+  try { await navigator.clipboard.writeText(lastJSON); $("copyMsg").textContent = "已複製"; }
+  catch (e) { $("jsonOut").select(); $("copyMsg").textContent = "請按 Ctrl+C 複製"; }
+};
+function download(name, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$("dlJson").onclick = () => download("cycle_time_result.json", lastJSON);
+$("dlRaw").onclick = () => download("records.json", lastRaw);
+
+$("round").onchange = render;
+$("since").oninput = render;
+
+function render() {
+  const round = $("round").value;
+  const since = $("since").value ? new Date($("since").value) : null;
+  const recs = allRecords.filter(r => r.round === round && (!since || r.start >= since));
+  const A = analyse(recs);
+  if (!A) { $("result").classList.add("hidden"); info('<span class="warn">這個條件下沒有資料。</span>'); return; }
+  $("result").classList.remove("hidden");
+
+  // KPI
+  $("kpis").innerHTML = [
+    ["完成成品數", `${A.units} 組`, `終點站 ${A.endSt} 的完工件數`],
+    ["產線 Cycle Time（實測）", `${r1(A.lineCT)} 秒/組`, `總生產時間 ÷ 完成組數`],
+    ["瓶頸站", `${A.bottleneck}`, `CT 最大 = ${r1(A.maxCT)} 秒/件（理論產線 CT）`],
+    ["產線平衡效率", `${r1(A.balance * 100)} %`, `Σ各站CT ÷（站數 × 瓶頸CT）`]
+  ].map(([t, v, n]) => `<div class="kpi"><div class="t">${t}</div><div class="v">${v}</div><div class="note">${n}</div></div>`).join("");
+
+  // 步驟 A
+  $("stationTable").innerHTML =
+    `<tr><th>工作站</th><th>完成件數</th><th>每件作業時間（秒）</th><th>總作業時間（秒）</th><th>Cycle Time（秒/件）</th></tr>` +
+    A.per.map(p => `<tr class="${p.station === A.bottleneck ? "bottleneck" : ""}"><td>${p.station} ${p.station === A.bottleneck ? '<span class="tag">瓶頸</span>' : ""}</td>
+      <td>${p.count}</td><td>${p.durations.join("、")}</td><td>${r1(p.work)}</td><td><b>${r2(p.ct)}</b></td></tr>`).join("");
+  $("stationSteps").innerHTML = A.per.map(p =>
+    `<div class="formula">${p.station}：(${p.durations.join(" + ")}) ÷ ${p.count} = ${r1(p.work)} ÷ ${p.count} = ${r2(p.ct)} 秒/件</div>`).join("") +
+    `<div class="formula">瓶頸站 = CT 最大者 = max(${A.per.map(p => r2(p.ct)).join(", ")}) = ${r2(A.maxCT)} → ${A.bottleneck}</div>`;
+
+  // 步驟 B
+  $("lineSteps").innerHTML = `
+    <div class="formula">產線 Cycle Time = 總生產時間 ÷ 完成成品組數
+總生產時間 = 最後一件在終點站 ${A.endSt} 完工時間 − 第一件開工時間
+           = ${fmtT(A.lineEnd)} − ${fmtT(A.lineStart)} = ${r1(A.totalTime)} 秒
+完成成品組數 = ${A.endSt} 完工件數 = ${A.units} 組
+產線 Cycle Time = ${r1(A.totalTime)} ÷ ${A.units} = ${r1(A.lineCT)} 秒/組</div>
+    <div class="formula">理論產線 Cycle Time = 瓶頸站 CT = ${r2(A.maxCT)} 秒/組
+產線平衡效率 = (${A.per.map(p => r2(p.ct)).join(" + ")}) ÷ (${A.per.length} × ${r2(A.maxCT)}) = ${r1(A.balance * 100)} %</div>
+    <p class="note">實測產線 CT 比瓶頸 CT 大很多時，代表時間主要花在等待（送料、換手），不是作業本身。</p>`;
+
+  // 步驟 C
+  $("idleTable").innerHTML =
+    `<tr><th>工作站</th><th>總作業時間</th><th>開工前等待</th><th>件與件之間等待</th><th>收工後等待</th><th>實際閒置時間</th><th>稼動率</th><th>理論閒置（每組）</th></tr>` +
+    A.per.map(p => `<tr class="${p.station === A.bottleneck ? "bottleneck" : ""}"><td>${p.station}</td><td>${r1(p.work)}</td>
+      <td>${r1(p.before)}</td><td>${r1(p.gaps)}</td><td>${r1(p.after)}</td><td><b>${r1(p.idle)}</b></td>
+      <td>${r1(p.util * 100)} %</td><td>${r2(p.theoIdle)}</td></tr>`).join("") +
+    `<tr><td colspan="8" class="note" style="text-align:left">單位：秒。產線總生產時間 = ${r1(A.totalTime)} 秒。</td></tr>`;
+  $("idleSteps").innerHTML = A.per.map(p =>
+    `<div class="formula">${p.station}：閒置 = ${r1(A.totalTime)} − ${r1(p.work)} = ${r1(p.idle)} 秒（= ${r1(p.before)} + ${r1(p.gaps)} + ${r1(p.after)}）；稼動率 = ${r1(p.work)} ÷ ${r1(A.totalTime)} = ${r1(p.util * 100)}%；理論閒置 = ${r2(A.maxCT)} − ${r2(p.ct)} = ${r2(p.theoIdle)} 秒/組</div>`).join("");
+
+  drawGantt(A);
+
+  lastJSON = JSON.stringify(resultJSON(A, { round, since: since ? since.toISOString() : null }), null, 2);
+  $("jsonOut").value = lastJSON;
+  lastRaw = JSON.stringify(recs.map(r => ({ round_flow_id: r.round, product_id: r.product, station_id: r.station,
+    station_flow: r.flow, start_time: r.start.toISOString(), finish_time: r.finish.toISOString(), duration_sec: r.dur, status: r.status })), null, 2);
+
+  // 原始紀錄
+  $("rawTable").innerHTML = `<tr><th>產品</th><th>工作站</th><th>開工</th><th>完工</th><th>作業秒數</th></tr>` +
+    [...recs].sort((a, b) => a.start - b.start).map(r =>
+      `<tr><td>${r.product}</td><td>${r.station}</td><td>${fmtDT(r.start)}</td><td>${fmtDT(r.finish)}</td><td>${r.dur}</td></tr>`).join("");
+}
+
+function drawGantt(A) {
+  const W = 1000, left = 70, right = 20, rowH = 34, top = 10;
+  const H = top + A.per.length * rowH + 30;
+  const span = A.totalTime || 1;
+  const x = d => left + ((d - A.lineStart) / 1000) / span * (W - left - right);
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px">`;
+  A.per.forEach((p, i) => {
+    const y = top + i * rowH;
+    const col = p.station === A.bottleneck ? "#dc2626" : "#2563eb";
+    s += `<rect x="${left}" y="${y + 6}" width="${W - left - right}" height="${rowH - 12}" fill="#f1f5f9"/>`;
+    s += `<text x="${left - 8}" y="${y + rowH / 2 + 5}" text-anchor="end" font-size="14">${p.station}</text>`;
+    p.recs.forEach(r => {
+      const x1 = x(r.start), x2 = Math.max(x(r.finish), x1 + 2);
+      s += `<rect x="${x1}" y="${y + 6}" width="${x2 - x1}" height="${rowH - 12}" fill="${col}"><title>${r.product}：${fmtT(r.start)}–${fmtT(r.finish)}（${r.dur} 秒）</title></rect>`;
+    });
+  });
+  const yb = top + A.per.length * rowH + 18;
+  s += `<text x="${left}" y="${yb}" font-size="12" fill="#6b7280">${fmtT(A.lineStart)}</text>`;
+  s += `<text x="${W - right}" y="${yb}" font-size="12" fill="#6b7280" text-anchor="end">${fmtT(A.lineEnd)}（共 ${r1(A.totalTime)} 秒）</text>`;
+  $("gantt").innerHTML = s + "</svg>";
+}
+</script>
+</body>
+</html>
